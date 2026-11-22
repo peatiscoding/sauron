@@ -89,6 +89,50 @@ var imageTypes = map[string]string{
 	".avif": "image/avif",
 }
 
+// fileResponse is returned by GET /api/file.
+type fileResponse struct {
+	Content  string `json:"content"`
+	Filetype string `json:"filetype"`
+	Filename string `json:"filename"`
+}
+
+var textTypes = map[string]string{
+	".md":   "markdown",
+	".mdx":  "mdx",
+	".yaml": "yaml",
+	".yml":  "yaml",
+	".json": "json",
+	".pkl":  "pkl",
+}
+
+func handleFile(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Query().Get("path")
+	if p == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	p = filepath.Clean(p)
+
+	ft, ok := textTypes[strings.ToLower(filepath.Ext(p))]
+	if !ok {
+		http.Error(w, "unsupported file type", http.StatusBadRequest)
+		return
+	}
+
+	data, err := os.ReadFile(p)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(fileResponse{
+		Content:  string(data),
+		Filetype: ft,
+		Filename: filepath.Base(p),
+	})
+}
+
 func handleImage(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
 	if p == "" {

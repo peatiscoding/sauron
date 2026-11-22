@@ -31,6 +31,7 @@ func main() {
 		handleAnchor(hub, w, r)
 	})
 	mux.HandleFunc("/api/image", handleImage)
+	mux.HandleFunc("/api/file", handleFile)
 	mux.HandleFunc("/", spaHandler(sub))
 
 	log.Println("Sauron eye open on :6905")

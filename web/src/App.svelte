@@ -1,5 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte';
+  import { marked } from 'marked';
+  import hljs from 'highlight.js';
   import MarkdownView from './lib/MarkdownView.svelte';
   import OpenAPIView from './lib/OpenAPIView.svelte';
   import JSONView from './lib/JSONView.svelte';
@@ -138,6 +140,223 @@
     URL.revokeObjectURL(url);
   }
 
+  // ── ZIP export (bundle linked documents) ────────────────
+  async function exportZip() {
+    if (markdownView?.awaitRender) await markdownView.awaitRender();
+
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+
+    // Gather all stylesheets
+    const styles = [...document.styleSheets].map(sheet => {
+      try { return [...sheet.cssRules].map(r => r.cssText).join('\n'); }
+      catch (_) { return ''; }
+    }).join('\n');
+
+    const baseName = (filename || 'export').replace(/\.[^.]+$/, '');
+    const dir = filepath.substring(0, filepath.lastIndexOf('/') + 1);
+
+    const visited = new Set();
+    const imageMap = new Map();        // apiUrl -> zipRelPath
+    const pathToZip = new Map();       // absPath -> zipRelPath
+    const docQueue = [];               // { absPath, ext }
+
+    // Resolve relative path against a directory
+    function resolvePath(baseDir, rel) {
+      const parts = (baseDir + rel).split('/');
+      const resolved = [];
+      for (const p of parts) {
+        if (p === '..') resolved.pop();
+        else if (p !== '.' && p !== '') resolved.push(p);
+      }
+      return '/' + resolved.join('/');
+    }
+
+    // Get zip-relative path from absolute path
+    function toZipPath(absPath) {
+      if (absPath.startsWith(dir)) return absPath.slice(dir.length);
+      return absPath.split('/').pop();
+    }
+
+    // Render markdown source to HTML body string
+    function renderMarkdownBody(src) {
+      const renderer = new marked.Renderer();
+      renderer.code = ({ text, lang }) => {
+        if (lang && hljs.getLanguage(lang)) {
+          return `<pre><code class="hljs language-${lang}">${hljs.highlight(text, { language: lang }).value}</code></pre>`;
+        }
+        return `<pre><code class="hljs">${hljs.highlightAuto(text).value}</code></pre>`;
+      };
+      return marked.parse(src, { renderer, breaks: true, gfm: true });
+    }
+
+    // Wrap HTML body in a standalone page
+    function wrapHTML(body, title) {
+      return `<!DOCTYPE html>
+<html data-theme="${theme}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<style>${styles}</style>
+</head>
+<body>
+<div id="app"><main class="view" style="overflow:visible;height:auto;">
+<article class="markdown">${body}</article>
+</main></div>
+</body>
+</html>`;
+    }
+
+    // Scan HTML string for local links and images
+    function scanLinks(htmlStr, docDir) {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(`<div>${htmlStr}</div>`, 'text/html');
+      const links = [];
+
+      for (const a of doc.querySelectorAll('a[href]')) {
+        const href = a.getAttribute('href');
+        if (!href || href.startsWith('http') || href.startsWith('//') ||
+            href.startsWith('#') || href.startsWith('data:') || href.startsWith('mailto:')) continue;
+
+        const ext = (href.split('.').pop() || '').toLowerCase().split('?')[0];
+        const isDoc = ['md', 'mdx', 'yaml', 'yml', 'json', 'pkl'].includes(ext);
+        if (!isDoc) continue;
+
+        const absPath = resolvePath(docDir, href);
+        if (!visited.has(absPath)) {
+          links.push({ href, absPath, ext });
+        }
+      }
+
+      // Collect images
+      for (const img of doc.querySelectorAll('img[src]')) {
+        const src = img.getAttribute('src') || '';
+        if (src.startsWith('/api/image?path=') && !imageMap.has(src)) {
+          const imgPath = decodeURIComponent(new URL(src, location.origin).searchParams.get('path'));
+          imageMap.set(src, 'images/' + imgPath.split('/').pop());
+        }
+      }
+
+      return links;
+    }
+
+    // Fetch file content from backend
+    async function fetchFile(absPath) {
+      const resp = await fetch(`/api/file?path=${encodeURIComponent(absPath)}`);
+      if (!resp.ok) return null;
+      return resp.json();
+    }
+
+    // --- 1. Process main document ---
+    visited.add(filepath);
+    pathToZip.set(filepath, 'index.html');
+    const mainBody = viewEl?.innerHTML || '';
+    let queue = scanLinks(mainBody, dir);
+
+    // --- 2. BFS: collect all linked documents ---
+    const collected = []; // { zipName, content, isHtml }
+
+    while (queue.length > 0) {
+      const nextQueue = [];
+      for (const { absPath, ext } of queue) {
+        if (visited.has(absPath)) continue;
+        visited.add(absPath);
+
+        const file = await fetchFile(absPath);
+        if (!file) continue;
+
+        const relZip = toZipPath(absPath);
+        const isMd = ext === 'md' || ext === 'mdx';
+
+        if (isMd) {
+          const htmlName = relZip.replace(/\.(md|mdx)$/, '.html');
+          pathToZip.set(absPath, htmlName);
+          const body = renderMarkdownBody(file.content);
+          const title = file.filename.replace(/\.[^.]+$/, '');
+          collected.push({ zipName: htmlName, content: body, isHtml: true, title });
+
+          // Recurse into linked doc
+          const docDir = absPath.substring(0, absPath.lastIndexOf('/') + 1);
+          nextQueue.push(...scanLinks(body, docDir));
+        } else {
+          // yaml, json, pkl — include as source
+          pathToZip.set(absPath, relZip);
+          collected.push({ zipName: relZip, content: file.content, isHtml: false });
+        }
+      }
+      queue = nextQueue;
+    }
+
+    // --- 3. Fetch images ---
+    const imageBlobs = [];
+    for (const [apiUrl, relPath] of imageMap) {
+      try {
+        const resp = await fetch(apiUrl);
+        if (resp.ok) imageBlobs.push({ relPath, blob: await resp.blob() });
+      } catch (_) {}
+    }
+
+    // --- 4. Rewrite links in HTML ---
+    function rewriteLinks(html, docDir) {
+      // Rewrite image srcs
+      for (const [apiUrl, relPath] of imageMap) {
+        html = html.replaceAll(apiUrl.replace(/&/g, '&amp;'), relPath);
+        html = html.replaceAll(apiUrl, relPath);
+      }
+      // Rewrite document links: resolve and map to zip paths
+      html = html.replace(/href="([^"]+)"/g, (match, href) => {
+        if (href.startsWith('http') || href.startsWith('//') ||
+            href.startsWith('#') || href.startsWith('data:') || href.startsWith('mailto:')) return match;
+
+        const ext = (href.split('.').pop() || '').toLowerCase().split('?')[0];
+        if (!['md', 'mdx', 'yaml', 'yml', 'json', 'pkl'].includes(ext)) return match;
+
+        const absPath = resolvePath(docDir, href);
+        const zipName = pathToZip.get(absPath);
+        if (zipName) return `href="${zipName}"`;
+        return match;
+      });
+      return html;
+    }
+
+    // Main document
+    const mainHtml = rewriteLinks(mainBody, dir);
+    zip.file('index.html', wrapHTML(mainHtml, baseName));
+
+    // Linked documents
+    for (const doc of collected) {
+      if (doc.isHtml) {
+        // Find this doc's directory for link resolution
+        let docDir = dir;
+        for (const [abs, zp] of pathToZip) {
+          if (zp === doc.zipName) {
+            docDir = abs.substring(0, abs.lastIndexOf('/') + 1);
+            break;
+          }
+        }
+        const rewritten = rewriteLinks(doc.content, docDir);
+        zip.file(doc.zipName, wrapHTML(rewritten, doc.title || doc.zipName));
+      } else {
+        zip.file(doc.zipName, doc.content);
+      }
+    }
+
+    // Images
+    for (const { relPath, blob } of imageBlobs) {
+      zip.file(relPath, blob);
+    }
+
+    // --- 5. Download zip ---
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${baseName}.zip`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/ws`);
@@ -181,6 +400,9 @@
     {/if}
     {#if content}
       <button class="pdf-btn" onclick={exportHTML} title="Export to HTML">⬇ HTML</button>
+      {#if filetype === 'markdown' || filetype === 'mdx'}
+        <button class="pdf-btn" onclick={exportZip} title="Export as ZIP archive (includes linked documents)">⬇ ZIP</button>
+      {/if}
       <button class="pdf-btn" onclick={exportPDF} title="Export to PDF">⬇ PDF</button>
     {/if}
     <button class="theme-btn" onclick={toggleTheme}
