@@ -1,15 +1,27 @@
 <script>
   let { repos = [], onRescan, onMarkDone } = $props();
 
-  let collapsedRepos = $state({});
-  let collapsedProviders = $state({});
+  function loadState(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) || fallback; }
+    catch { return fallback; }
+  }
+
+  let collapsedRepos = $state(loadState('sauron-todo-repos', {}));
+  let collapsedProviders = $state(loadState('sauron-todo-providers', {}));
+
+  function saveState() {
+    localStorage.setItem('sauron-todo-repos', JSON.stringify(collapsedRepos));
+    localStorage.setItem('sauron-todo-providers', JSON.stringify(collapsedProviders));
+  }
 
   function toggleRepo(root) {
     collapsedRepos[root] = !collapsedRepos[root];
+    saveState();
   }
 
   function toggleProvider(key) {
     collapsedProviders[key] = !collapsedProviders[key];
+    saveState();
   }
 
   function repoName(root) {
