@@ -16,6 +16,12 @@
     return root.split('/').pop() || root;
   }
 
+  function shortenPath(path) {
+    const home = '/Users/' + path.split('/')[2];
+    if (path.startsWith(home)) return '~' + path.slice(home.length);
+    return path;
+  }
+
   function providerKey(root, kind, name) {
     return `${root}::${kind}::${name}`;
   }
@@ -93,7 +99,7 @@
         <div class="repo-header" onclick={() => toggleRepo(repo.root)}>
           <span class="chevron" class:collapsed={collapsedRepos[repo.root]}></span>
           <span class="repo-name">{repoName(repo.root)}</span>
-          <span class="repo-path">{repo.root}</span>
+          <span class="repo-path">{shortenPath(repo.root)}</span>
           <span class="repo-count">{totalItems(repo)}</span>
           <button class="action-btn small" onclick={(e) => { e.stopPropagation(); rescanRepo(repo.root); }} title="Rescan this repo">Rescan</button>
         </div>
