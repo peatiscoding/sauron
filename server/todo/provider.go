@@ -26,6 +26,9 @@ type Provider interface {
 	Name() string
 	// Scan returns all TODO items from this provider.
 	Scan() ([]Item, error)
+	// TODO: Provide a marker that can detect if this provider may support Done/UnDone operation?
+	// Capabilities()
+
 	// MarkDone marks a specific TODO item as completed.
 	MarkDone(id string) error
 	// MarkUndone reverts a completed TODO item back to pending.
