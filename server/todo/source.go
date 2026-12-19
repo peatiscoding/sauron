@@ -103,3 +103,14 @@ func (p *SourceCode) MarkDone(id string) error {
 	absPath := filepath.Join(p.Root, relPath)
 	return ReplaceInLine(absPath, lineNum, todoPattern, "DONE: $2")
 }
+
+var donePattern = regexp.MustCompile(`\bDONE:\s*(.*)`)
+
+func (p *SourceCode) MarkUndone(id string) error {
+	relPath, lineNum, err := ParseID(id)
+	if err != nil {
+		return err
+	}
+	absPath := filepath.Join(p.Root, relPath)
+	return ReplaceInLine(absPath, lineNum, donePattern, "TODO: $1")
+}

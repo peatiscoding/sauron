@@ -50,6 +50,9 @@ func main() {
 	mux.HandleFunc("/api/todos/done", func(w http.ResponseWriter, r *http.Request) {
 		handleTodoDone(hub, w, r)
 	})
+	mux.HandleFunc("/api/todos/undone", func(w http.ResponseWriter, r *http.Request) {
+		handleTodoUndone(hub, w, r)
+	})
 	mux.HandleFunc("/", spaHandler(sub))
 
 	log.Println("Sauron eye open on :6905")

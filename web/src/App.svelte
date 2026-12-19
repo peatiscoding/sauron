@@ -380,13 +380,23 @@
           filepath  = msg.filepath || '';
           gitStatus = msg.gitStatus || '';
           if (anchorRatio !== null) scrollToRatio(anchorRatio);
+          const todoFiles = new Set(['TODO', 'TODO.md', 'todo', 'todo.md']);
+          if (todoFiles.has(msg.filename)) {
+            activePage = 'todos';
+          } else {
+            activePage = 'preview';
+          }
         }
         if (msg.type === 'anchor') {
           anchorRatio = msg.line / msg.total;
           scrollToRatio(anchorRatio);
         }
         if (msg.type === 'todos') {
-          todoRepos = msg.repos || [];
+          let repos = msg.repos || [];
+          if (msg.lastFocus) {
+            repos.sort((a, b) => (a.root === msg.lastFocus ? -1 : b.root === msg.lastFocus ? 1 : 0));
+          }
+          todoRepos = repos;
         }
       } catch (_) {}
     };

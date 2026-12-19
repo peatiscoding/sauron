@@ -41,7 +41,8 @@ type Message struct {
 	Total     int    `json:"total,omitempty"`
 
 	// TODO tracking
-	Repos []RepoTodos `json:"repos,omitempty"`
+	Repos     []RepoTodos `json:"repos,omitempty"`
+	LastFocus string      `json:"lastFocus,omitempty"`
 }
 
 // RepoTodos holds all TODO provider results for a single repository.
@@ -75,9 +76,10 @@ type Hub struct {
 	last       []byte // replayed to new connections immediately
 
 	// TODO tracking state
-	store     store.Store
-	todoState map[string]RepoTodos  // latest scan results per repo root
-	lastTodos []byte                // last serialized "todos" message for replay
+	store         store.Store
+	todoState     map[string]RepoTodos // latest scan results per repo root
+	lastTodos     []byte               // last serialized "todos" message for replay
+	lastFocusRepo string               // repo root from last nvim TODO file focus
 }
 
 func newHub(s store.Store) *Hub {
@@ -174,6 +176,28 @@ func (h *Hub) markTodoDone(root, providerKind, providerName, itemID string) erro
 	return fmt.Errorf("provider %s/%s not found in %s", providerKind, providerName, root)
 }
 
+// markTodoUndone finds the right provider and reverts a TODO to pending.
+func (h *Hub) markTodoUndone(root, providerKind, providerName, itemID string) error {
+	providers := todo.Discover(root)
+	for _, p := range providers {
+		if p.Kind() == providerKind && p.Name() == providerName {
+			if err := p.MarkUndone(itemID); err != nil {
+				return err
+			}
+			go h.scanRepo(root)
+			return nil
+		}
+	}
+	return fmt.Errorf("provider %s/%s not found in %s", providerKind, providerName, root)
+}
+
+// setLastFocus records which repo was last focused via nvim TODO file.
+func (h *Hub) setLastFocus(root string) {
+	h.mu.Lock()
+	h.lastFocusRepo = root
+	h.mu.Unlock()
+}
+
 // broadcastTodos sends current todo state to all clients.
 func (h *Hub) broadcastTodos() {
 	h.mu.Lock()
@@ -181,9 +205,10 @@ func (h *Hub) broadcastTodos() {
 	for _, rt := range h.todoState {
 		repos = append(repos, rt)
 	}
+	lastFocus := h.lastFocusRepo
 	h.mu.Unlock()
 
-	msg := Message{Type: "todos", Repos: repos}
+	msg := Message{Type: "todos", Repos: repos, LastFocus: lastFocus}
 	data, err := json.Marshal(msg)
 	if err != nil {
 		log.Printf("marshal todos error: %v", err)

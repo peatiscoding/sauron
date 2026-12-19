@@ -47,8 +47,16 @@ func handleFocus(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Register repo root for TODO tracking.
+	// Auto-scan if focusing a TODO file.
 	if req.Filepath != "" {
 		hub.registerRepo(req.Filepath)
+		if isTodoFile(req.Filename) {
+			root := findGitRoot(req.Filepath)
+			if root != "" {
+				hub.setLastFocus(root)
+				go hub.scanRepo(root)
+			}
+		}
 	}
 
 	hub.publish(Message{
@@ -82,6 +90,14 @@ func handleAnchor(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	}
 	hub.publishNoStore(Message{Type: "anchor", Line: req.Line, Total: req.Total})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+var todoFiles = map[string]bool{
+	"TODO": true, "TODO.md": true, "todo": true, "todo.md": true,
+}
+
+func isTodoFile(filename string) bool {
+	return todoFiles[filename]
 }
 
 var imageTypes = map[string]string{
@@ -218,6 +234,32 @@ func handleTodoDone(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("todos: marked done %s in %s/%s (%s)", req.ItemID, req.ProviderKind, req.ProviderName, req.Root)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleTodoUndone(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req todoDoneRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	if req.Root == "" || req.ItemID == "" {
+		http.Error(w, "missing root or itemId", http.StatusBadRequest)
+		return
+	}
+
+	if err := hub.markTodoUndone(req.Root, req.ProviderKind, req.ProviderName, req.ItemID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf("todos: marked undone %s in %s/%s (%s)", req.ItemID, req.ProviderKind, req.ProviderName, req.Root)
 	w.WriteHeader(http.StatusNoContent)
 }
 

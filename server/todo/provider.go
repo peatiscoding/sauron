@@ -15,9 +15,10 @@ type Item struct {
 	Text     string `json:"text"`
 	Context  string `json:"context,omitempty"`
 	ID       string `json:"id"`
+	Done     bool   `json:"done,omitempty"`
 }
 
-// Provider scans a source for TODO items and can mark them done.
+// Provider scans a source for TODO items and can mark them done/undone.
 type Provider interface {
 	// Kind returns the provider type identifier (e.g. "source", "todofile").
 	Kind() string
@@ -27,6 +28,8 @@ type Provider interface {
 	Scan() ([]Item, error)
 	// MarkDone marks a specific TODO item as completed.
 	MarkDone(id string) error
+	// MarkUndone reverts a completed TODO item back to pending.
+	MarkUndone(id string) error
 }
 
 // ParseID splits an item ID into relative path and line number.

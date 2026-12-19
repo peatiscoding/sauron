@@ -23,7 +23,9 @@
   function totalItems(repo) {
     let count = 0;
     for (const p of repo.providers) {
-      count += (p.items || []).length;
+      for (const item of (p.items || [])) {
+        if (!item.done) count++;
+      }
     }
     return count;
   }
@@ -37,6 +39,20 @@
 
   async function markDone(root, provider, item) {
     await fetch('/api/todos/done', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        root,
+        providerKind: provider.kind,
+        providerName: provider.name,
+        itemId: item.id,
+      }),
+    });
+    onMarkDone?.();
+  }
+
+  async function markUndone(root, provider, item) {
+    await fetch('/api/todos/undone', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -100,8 +116,12 @@
               {#if !collapsedProviders[pk] && items.length > 0}
                 <div class="items">
                   {#each items as item}
-                    <div class="todo-item">
-                      <button class="done-btn" onclick={() => markDone(repo.root, provider, item)} title="Mark as done"></button>
+                    <div class="todo-item" class:is-done={item.done}>
+                      {#if item.done}
+                        <button class="undone-btn" onclick={() => markUndone(repo.root, provider, item)} title="Mark as undone">✓</button>
+                      {:else}
+                        <button class="done-btn" onclick={() => markDone(repo.root, provider, item)} title="Mark as done"></button>
+                      {/if}
                       <span class="cat-badge {categoryClass(item.category)}">{item.category}</span>
                       <span class="item-text">{item.text || item.context}</span>
                       <span class="item-loc">{item.file}:{item.line}</span>
@@ -310,6 +330,31 @@
   .done-btn:hover {
     border-color: var(--green);
     background: rgba(63, 185, 80, 0.15);
+  }
+
+  .undone-btn {
+    width: 16px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    color: var(--green);
+    background: none;
+    border: 1.5px solid var(--green);
+    border-radius: 3px;
+    cursor: pointer;
+    flex-shrink: 0;
+    padding: 0;
+    transition: border-color 0.15s, color 0.15s;
+  }
+  .undone-btn:hover {
+    border-color: var(--yellow);
+    color: var(--yellow);
+  }
+
+  .is-done {
+    opacity: 0.45;
   }
 
   .cat-badge {
