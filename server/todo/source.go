@@ -10,8 +10,12 @@ import (
 	"strings"
 )
 
-// todoPattern matches TODO: and FIXME: (colon required, case-sensitive).
-var todoPattern = regexp.MustCompile(`\b(TODO|FIXME):\s*(.*)`)
+// todoPattern matches TODO: and FIXME: only when preceded by a comment marker
+// (line must start with optional whitespace then a comment prefix).
+var todoPattern = regexp.MustCompile(`^(\s*(?://|#|--|;|%|/\*|\*|<!--)\s*)(TODO|FIXME):\s*(.*)`)
+
+// commentPrefixPattern extracts leading comment marker from a line.
+var commentPrefixPattern = regexp.MustCompile(`^(\s*(?://|#|--|;|%|/\*|\*|<!--)\s*)`)
 
 // skipExts are file extensions to skip (binary / generated).
 var skipExts = map[string]bool{
@@ -71,28 +75,59 @@ func scanFileForTodos(path, root string) ([]Item, error) {
 	}
 	defer f.Close()
 
-	var items []Item
+	var lines []string
 	scanner := bufio.NewScanner(f)
-	lineNum := 0
-	relPath, _ := filepath.Rel(root, path)
-
 	for scanner.Scan() {
-		lineNum++
-		line := scanner.Text()
+		lines = append(lines, scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+
+	relPath, _ := filepath.Rel(root, path)
+	var items []Item
+
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		matches := todoPattern.FindStringSubmatch(line)
 		if matches == nil {
 			continue
 		}
+
+		startLine := i + 1 // 1-indexed line of TODO: keyword
+		prefixMatch := matches[1]
+		text := strings.TrimSpace(matches[3])
+
+		// Collect continuation lines: same comment prefix, no new TODO/FIXME
+		for i+1 < len(lines) {
+			next := lines[i+1]
+			if prefixMatch == "" {
+				break
+			}
+			if !strings.HasPrefix(next, prefixMatch) {
+				break
+			}
+			rest := next[len(prefixMatch):]
+			if todoPattern.MatchString(next) {
+				break
+			}
+			if strings.TrimSpace(rest) == "" {
+				break
+			}
+			text += "\n" + strings.TrimSpace(rest)
+			i++
+		}
+
 		items = append(items, Item{
 			File:     relPath,
-			Line:     lineNum,
-			Category: matches[1],
-			Text:     strings.TrimSpace(matches[2]),
+			Line:     startLine,
+			Category: matches[2],
+			Text:     text,
 			Context:  strings.TrimSpace(line),
-			ID:       fmt.Sprintf("%s:%d", relPath, lineNum),
+			ID:       fmt.Sprintf("%s:%d", relPath, startLine),
 		})
 	}
-	return items, scanner.Err()
+	return items, nil
 }
 
 func (p *SourceCode) MarkDone(id string) error {
@@ -101,10 +136,10 @@ func (p *SourceCode) MarkDone(id string) error {
 		return err
 	}
 	absPath := filepath.Join(p.Root, relPath)
-	return ReplaceInLine(absPath, lineNum, todoPattern, "DONE: $2")
+	return ReplaceInLine(absPath, lineNum, todoPattern, "${1}DONE: $3")
 }
 
-var donePattern = regexp.MustCompile(`\bDONE:\s*(.*)`)
+var donePattern = regexp.MustCompile(`^(\s*(?://|#|--|;|%|/\*|\*|<!--)\s*)DONE:\s*(.*)`)
 
 func (p *SourceCode) MarkUndone(id string) error {
 	relPath, lineNum, err := ParseID(id)
@@ -112,5 +147,5 @@ func (p *SourceCode) MarkUndone(id string) error {
 		return err
 	}
 	absPath := filepath.Join(p.Root, relPath)
-	return ReplaceInLine(absPath, lineNum, donePattern, "TODO: $1")
+	return ReplaceInLine(absPath, lineNum, donePattern, "${1}TODO: $2")
 }
