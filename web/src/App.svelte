@@ -7,6 +7,7 @@
   import JSONView from './lib/JSONView.svelte';
   import PklView from './lib/PklView.svelte';
   import SauronEye from './lib/SauronEye.svelte';
+  import TodoView from './lib/TodoView.svelte';
 
   let connected   = $state(false);
   let content     = $state('');
@@ -17,6 +18,10 @@
   let anchorRatio = $state(null);
   let viewEl;
   let markdownView;
+
+  // ── Page navigation ────────────────────────────────────
+  let activePage = $state('preview'); // 'preview' | 'todos'
+  let todoRepos  = $state([]);
 
   // ── Theme ──────────────────────────────────────────────
   function getInitialTheme() {
@@ -380,25 +385,54 @@
           anchorRatio = msg.line / msg.total;
           scrollToRatio(anchorRatio);
         }
+        if (msg.type === 'todos') {
+          todoRepos = msg.repos || [];
+        }
       } catch (_) {}
     };
+  }
+
+  function requestTodoScan(root) {
+    fetch('/api/todos/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ root: root || '' }),
+    });
   }
 </script>
 
 <div class="layout">
   <header class="statusbar">
-    <span class="fname">{filename || 'No file focused'}</span>
-    {#if filetype}
-      <span class="badge">{filetype}</span>
+    <!-- Page tabs -->
+    <nav class="page-tabs">
+      <button class="tab" class:active={activePage === 'preview'} onclick={() => activePage = 'preview'}>Preview</button>
+      <button class="tab" class:active={activePage === 'todos'} onclick={() => activePage = 'todos'}>
+        TODOs
+        {#if todoRepos.length > 0}
+          {@const todoTotal = todoRepos.reduce((s, r) => s + r.providers.reduce((ps, p) => ps + (p.items || []).length, 0), 0)}
+          {#if todoTotal > 0}
+            <span class="tab-count">{todoTotal}</span>
+          {/if}
+        {/if}
+      </button>
+    </nav>
+
+    <span class="tab-divider"></span>
+
+    {#if activePage === 'preview'}
+      <span class="fname">{filename || 'No file focused'}</span>
+      {#if filetype}
+        <span class="badge">{filetype}</span>
+      {/if}
+      {#if gitStatus}
+        <span class="badge git-badge git-{gitStatus}">{gitStatus}</span>
+      {/if}
     {/if}
-    {#if gitStatus}
-      <span class="badge git-badge git-{gitStatus}">{gitStatus}</span>
-    {/if}
+
     <span class="spacer"></span>
-    {#if content}
+
+    {#if activePage === 'preview' && content}
       <button class="pdf-btn" onclick={downloadSource} title="Download {filetype.toUpperCase()}">⬇ {filetype.toUpperCase()}</button>
-    {/if}
-    {#if content}
       <button class="pdf-btn" onclick={exportHTML} title="Export to HTML">⬇ HTML</button>
       {#if filetype === 'markdown' || filetype === 'mdx'}
         <button class="pdf-btn" onclick={exportZip} title="Export as ZIP archive (includes linked documents)">⬇ ZIP</button>
@@ -428,7 +462,9 @@
   </header>
 
   <main class="view" bind:this={viewEl}>
-    {#if !content}
+    {#if activePage === 'todos'}
+      <TodoView repos={todoRepos} onRescan={requestTodoScan} />
+    {:else if !content}
       <div class="idle">
         <span class="eye">◉</span>
         <p>Watching for file focus…</p>
@@ -491,6 +527,55 @@
   .theme-btn:hover {
     color:        var(--accent);
     border-color: var(--accent);
+  }
+
+  /* ── Page tabs ───────────────────────────────────────────── */
+  .page-tabs {
+    display: flex;
+    gap: 2px;
+  }
+
+  .tab {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 10px 4px;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tab:hover {
+    color: var(--text);
+  }
+  .tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  .tab-count {
+    background: var(--accent);
+    color: var(--bg);
+    font-size: 9px;
+    font-weight: 700;
+    border-radius: 8px;
+    padding: 0 5px;
+    min-width: 16px;
+    text-align: center;
+    line-height: 15px;
+  }
+
+  .tab-divider {
+    width: 1px;
+    height: 14px;
+    background: var(--border);
+    margin: 0 6px;
+    flex-shrink: 0;
   }
 
   .fname {

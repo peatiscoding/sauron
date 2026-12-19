@@ -46,6 +46,11 @@ func handleFocus(hub *Hub, w http.ResponseWriter, r *http.Request) {
 		ft = "yaml"
 	}
 
+	// Register repo root for TODO tracking.
+	if req.Filepath != "" {
+		hub.registerRepo(req.Filepath)
+	}
+
 	hub.publish(Message{
 		Type:      "focus",
 		Filetype:  ft,
@@ -152,6 +157,68 @@ func handleImage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", mime)
 	w.Write(data)
+}
+
+// todoScanRequest is the body of POST /api/todos/scan.
+type todoScanRequest struct {
+	Root string `json:"root"` // repo root to scan; empty = scan all known repos
+}
+
+func handleTodoScan(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req todoScanRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	if req.Root != "" {
+		log.Printf("todos: scanning %s", req.Root)
+		go hub.scanRepo(req.Root)
+	} else {
+		log.Println("todos: scanning all known repos")
+		go hub.scanAllRepos()
+	}
+
+	w.WriteHeader(http.StatusAccepted)
+}
+
+// todoDoneRequest is the body of POST /api/todos/done.
+type todoDoneRequest struct {
+	Root         string `json:"root"`
+	ProviderKind string `json:"providerKind"`
+	ProviderName string `json:"providerName"`
+	ItemID       string `json:"itemId"`
+}
+
+func handleTodoDone(hub *Hub, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	var req todoDoneRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	if req.Root == "" || req.ItemID == "" {
+		http.Error(w, "missing root or itemId", http.StatusBadRequest)
+		return
+	}
+
+	if err := hub.markTodoDone(req.Root, req.ProviderKind, req.ProviderName, req.ItemID); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	log.Printf("todos: marked done %s in %s/%s (%s)", req.ItemID, req.ProviderKind, req.ProviderName, req.Root)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func serveWS(hub *Hub, w http.ResponseWriter, r *http.Request) {

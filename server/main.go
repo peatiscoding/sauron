@@ -5,14 +5,26 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"sauron/store"
 )
 
 //go:embed static
 var staticFiles embed.FS
 
 func main() {
-	hub := newHub()
+	// State file: ~/.config/sauron/repos.txt
+	home, _ := os.UserHomeDir()
+	stateFile := filepath.Join(home, ".config", "sauron", "repos.txt")
+	s, err := store.NewFileStore(stateFile)
+	if err != nil {
+		log.Fatalf("store: %v", err)
+	}
+
+	hub := newHub(s)
 	go hub.run()
 
 	sub, err := fs.Sub(staticFiles, "static")
@@ -32,6 +44,12 @@ func main() {
 	})
 	mux.HandleFunc("/api/image", handleImage)
 	mux.HandleFunc("/api/file", handleFile)
+	mux.HandleFunc("/api/todos/scan", func(w http.ResponseWriter, r *http.Request) {
+		handleTodoScan(hub, w, r)
+	})
+	mux.HandleFunc("/api/todos/done", func(w http.ResponseWriter, r *http.Request) {
+		handleTodoDone(hub, w, r)
+	})
 	mux.HandleFunc("/", spaHandler(sub))
 
 	log.Println("Sauron eye open on :6905")
