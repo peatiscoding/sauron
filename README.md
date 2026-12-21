@@ -53,6 +53,26 @@ Installs pnpm deps, builds frontend into `server/static/`, compiles Go binary to
 
 Opens on `http://localhost:6905`.
 
+### Deploy (build + restart service)
+
+```bash
+./scripts/deploy.sh
+```
+
+Stops the launchd service, rebuilds everything, and restarts the service.
+
+### macOS Service
+
+Sauron runs as a launchd service (`com.sauron.preview`) with auto-restart. The deploy script handles stop/start automatically.
+
+```bash
+# Manual control
+launchctl unload ~/Library/LaunchAgents/com.sauron.preview.plist  # stop
+launchctl load ~/Library/LaunchAgents/com.sauron.preview.plist    # start
+```
+
+Logs at `/tmp/sauron.stdout.log` and `/tmp/sauron.stderr.log`.
+
 ### Neovim Setup
 
 Add to your Neovim config:
@@ -110,8 +130,9 @@ Files edited by Claude stream to sauron automatically.
 │   └── lua/sauron/
 │       └── init.lua
 ├── scripts/
-│   ├── build.sh
-│   └── sauron-hook.sh   # Claude Code hook
+│   ├── build.sh           # Build only
+│   ├── deploy.sh          # Build + restart
+│   └── sauron-hook.sh     # Claude Code hook
 └── sauron               # Compiled binary
 ```
 

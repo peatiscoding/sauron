@@ -26,6 +26,7 @@ func main() {
 
 	hub := newHub(s)
 	go hub.run()
+	go hub.scanAllRepos()
 
 	sub, err := fs.Sub(staticFiles, "static")
 	if err != nil {

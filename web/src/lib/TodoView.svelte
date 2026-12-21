@@ -1,5 +1,7 @@
 <script>
-  let { repos = [], onRescan, onMarkDone } = $props();
+  import TodoRepoItems from './TodoRepoItems.svelte';
+
+  let { repos = [], onRescan } = $props();
 
   function loadState(key, fallback) {
     try { return JSON.parse(localStorage.getItem(key)) || fallback; }
@@ -7,20 +9,13 @@
   }
 
   let collapsedRepos = $state(loadState('sauron-todo-repos', {}));
-  let collapsedProviders = $state(loadState('sauron-todo-providers', {}));
 
   function saveState() {
     localStorage.setItem('sauron-todo-repos', JSON.stringify(collapsedRepos));
-    localStorage.setItem('sauron-todo-providers', JSON.stringify(collapsedProviders));
   }
 
   function toggleRepo(root) {
     collapsedRepos[root] = !collapsedRepos[root];
-    saveState();
-  }
-
-  function toggleProvider(key) {
-    collapsedProviders[key] = !collapsedProviders[key];
     saveState();
   }
 
@@ -34,10 +29,6 @@
     return path;
   }
 
-  function providerKey(root, kind, name) {
-    return `${root}::${kind}::${name}`;
-  }
-
   function totalItems(repo) {
     let count = 0;
     for (const p of repo.providers) {
@@ -46,41 +37,6 @@
       }
     }
     return count;
-  }
-
-  function categoryClass(cat) {
-    switch (cat) {
-      case 'FIXME': return 'cat-fixme';
-      default:      return 'cat-todo';
-    }
-  }
-
-  async function markDone(root, provider, item) {
-    await fetch('/api/todos/done', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        root,
-        providerKind: provider.kind,
-        providerName: provider.name,
-        itemId: item.id,
-      }),
-    });
-    onMarkDone?.();
-  }
-
-  async function markUndone(root, provider, item) {
-    await fetch('/api/todos/undone', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        root,
-        providerKind: provider.kind,
-        providerName: provider.name,
-        itemId: item.id,
-      }),
-    });
-    onMarkDone?.();
   }
 
   function rescanRepo(root) {
@@ -117,38 +73,7 @@
         </div>
 
         {#if !collapsedRepos[repo.root]}
-          {#each repo.providers as provider}
-            {@const pk = providerKey(repo.root, provider.kind, provider.name)}
-            {@const items = provider.items || []}
-            <div class="provider-group">
-              <div class="provider-header" onclick={() => toggleProvider(pk)}>
-                <span class="chevron small" class:collapsed={collapsedProviders[pk]}></span>
-                <span class="provider-kind badge">{provider.kind}</span>
-                <span class="provider-name">{provider.name}</span>
-                <span class="provider-count">{items.length}</span>
-                {#if provider.error}
-                  <span class="provider-error">{provider.error}</span>
-                {/if}
-              </div>
-
-              {#if !collapsedProviders[pk] && items.length > 0}
-                <div class="items">
-                  {#each items as item}
-                    <div class="todo-item" class:is-done={item.done}>
-                      {#if item.done}
-                        <button class="undone-btn" onclick={() => markUndone(repo.root, provider, item)} title="Mark as undone">✓</button>
-                      {:else}
-                        <button class="done-btn" onclick={() => markDone(repo.root, provider, item)} title="Mark as done"></button>
-                      {/if}
-                      <span class="cat-badge {categoryClass(item.category)}">{item.category}</span>
-                      <span class="item-text">{item.text || item.context}</span>
-                      <span class="item-loc">{item.file}:{item.line}</span>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/each}
+          <TodoRepoItems {repo} />
         {/if}
       </div>
     {/each}
@@ -247,7 +172,7 @@
     min-width: 0;
   }
 
-  .repo-count, .provider-count {
+  .repo-count {
     background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: 10px;
@@ -270,137 +195,6 @@
   }
   .chevron:not(.collapsed) {
     transform: rotate(90deg);
-  }
-  .chevron.small {
-    border-left-width: 4px;
-    border-top-width: 3px;
-    border-bottom-width: 3px;
-  }
-
-  /* ── Provider group ──────────────────────────────────────── */
-  .provider-group {
-    border-top: 1px solid var(--border);
-  }
-
-  .provider-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px 6px 24px;
-    cursor: pointer;
-    user-select: none;
-    font-size: 12px;
-  }
-  .provider-header:hover {
-    background: var(--surface);
-  }
-
-  .provider-name {
-    color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-
-  .provider-error {
-    color: var(--red);
-    font-size: 11px;
-  }
-
-  .badge {
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 1px 6px;
-    font-size: 10px;
-    font-family: var(--font-mono);
-    color: var(--accent);
-    text-transform: uppercase;
-  }
-
-  /* ── TODO items ──────────────────────────────────────────── */
-  .items {
-    padding: 0;
-  }
-
-  .todo-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 12px 5px 40px;
-    border-top: 1px solid var(--border);
-    font-size: 13px;
-    line-height: 1.4;
-  }
-  .todo-item:hover {
-    background: var(--surface);
-  }
-
-  .done-btn {
-    width: 16px;
-    height: 16px;
-    border: 1.5px solid var(--border);
-    border-radius: 3px;
-    background: none;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: border-color 0.15s, background 0.15s;
-  }
-  .done-btn:hover {
-    border-color: var(--green);
-    background: rgba(63, 185, 80, 0.15);
-  }
-
-  .undone-btn {
-    width: 16px;
-    height: 16px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 12px;
-    color: var(--green);
-    background: none;
-    border: 1.5px solid var(--green);
-    border-radius: 3px;
-    cursor: pointer;
-    flex-shrink: 0;
-    padding: 0;
-    transition: border-color 0.15s, color 0.15s;
-  }
-  .undone-btn:hover {
-    border-color: var(--yellow);
-    color: var(--yellow);
-  }
-
-  .is-done {
-    opacity: 0.45;
-  }
-
-  .cat-badge {
-    font-size: 10px;
-    font-family: var(--font-mono);
-    font-weight: 600;
-    padding: 1px 5px;
-    border-radius: 3px;
-    flex-shrink: 0;
-  }
-  .cat-todo  { background: rgba(88, 166, 255, 0.15); color: var(--accent); }
-  .cat-fixme { background: rgba(248, 81, 73, 0.15);  color: var(--red); }
-
-  .item-text {
-    color: var(--text);
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .item-loc {
-    font-size: 11px;
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-    flex-shrink: 0;
-    white-space: nowrap;
   }
 
   /* ── Empty state ─────────────────────────────────────────── */

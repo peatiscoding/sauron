@@ -8,6 +8,7 @@
   import PklView from './lib/PklView.svelte';
   import SauronEye from './lib/SauronEye.svelte';
   import TodoView from './lib/TodoView.svelte';
+  import TodoRepoItems from './lib/TodoRepoItems.svelte';
 
   let connected   = $state(false);
   let content     = $state('');
@@ -22,6 +23,30 @@
   // ── Page navigation ────────────────────────────────────
   let activePage = $state('preview'); // 'preview' | 'todos'
   let todoRepos  = $state([]);
+
+  // ── Preview TODO panel ─────────────────────────────────
+  let todoPanelOpen = $state(localStorage.getItem('sauron-todo-panel') !== 'false');
+  $effect(() => { localStorage.setItem('sauron-todo-panel', todoPanelOpen); });
+
+  let focusedRepo = $derived.by(() => {
+    if (!filepath) return null;
+    return todoRepos.find(r => filepath.startsWith(r.root));
+  });
+
+  let relativeFile = $derived.by(() => {
+    if (!focusedRepo || !filepath) return '';
+    const rel = filepath.slice(focusedRepo.root.length);
+    return rel.startsWith('/') ? rel.slice(1) : rel;
+  });
+
+  let panelRepos = $derived(focusedRepo ? [focusedRepo] : []);
+
+  let panelTodoCount = $derived.by(() => {
+    if (!focusedRepo) return 0;
+    return focusedRepo.providers.reduce((s, p) => s + (p.items || []).filter(i => !i.done).length, 0);
+  });
+
+  let panelRepoName = $derived(focusedRepo ? (focusedRepo.root.split('/').pop() || focusedRepo.root) : '');
 
   // ── Theme ──────────────────────────────────────────────
   function getInitialTheme() {
@@ -69,6 +94,15 @@
     if (el) el.href = 'data:image/svg+xml,' + encodeURIComponent(buildFaviconSvg(connected));
   });
   function toggleTheme() { theme = theme === 'dark' ? 'light' : 'dark'; }
+
+  let userToggledPage = false;
+
+  function handleKeydown(e) {
+    if ((e.metaKey || e.ctrlKey) && e.key === '/') {
+      e.preventDefault();
+      todoPanelOpen = !todoPanelOpen;
+    }
+  }
 
   onMount(() => { connect(); });
 
@@ -380,11 +414,15 @@
           filepath  = msg.filepath || '';
           gitStatus = msg.gitStatus || '';
           if (anchorRatio !== null) scrollToRatio(anchorRatio);
-          const todoFiles = new Set(['TODO', 'TODO.md', 'todo', 'todo.md']);
-          if (todoFiles.has(msg.filename)) {
-            activePage = 'todos';
-          } else {
-            activePage = 'preview';
+          if (msg.filename !== filename || !userToggledPage) {
+            userToggledPage = false;
+            const todoFiles = new Set(['TODO', 'TODO.md', 'todo', 'todo.md']);
+            const renderableTypes = new Set(['markdown', 'mdx', 'yaml', 'json', 'pkl']);
+            if (todoFiles.has(msg.filename) || !renderableTypes.has(msg.filetype)) {
+              activePage = 'todos';
+            } else {
+              activePage = 'preview';
+            }
           }
         }
         if (msg.type === 'anchor') {
@@ -411,12 +449,14 @@
   }
 </script>
 
+<svelte:window onkeydown={handleKeydown} />
+
 <div class="layout">
   <header class="statusbar">
     <!-- Page tabs -->
     <nav class="page-tabs">
-      <button class="tab" class:active={activePage === 'preview'} onclick={() => activePage = 'preview'}>Preview</button>
-      <button class="tab" class:active={activePage === 'todos'} onclick={() => activePage = 'todos'}>
+      <button class="tab" class:active={activePage === 'preview'} onclick={() => { userToggledPage = true; activePage = 'preview'; }}>Preview</button>
+      <button class="tab" class:active={activePage === 'todos'} onclick={() => { userToggledPage = true; activePage = 'todos'; }}>
         TODOs
         {#if todoRepos.length > 0}
           {@const todoTotal = todoRepos.reduce((s, r) => s + r.providers.reduce((ps, p) => ps + (p.items || []).length, 0), 0)}
@@ -495,6 +535,34 @@
       <pre class="raw">{content}</pre>
     {/if}
   </main>
+
+  {#if activePage === 'preview'}
+    <button class="todo-panel-toggle" class:has-items={panelTodoCount > 0} onclick={() => todoPanelOpen = !todoPanelOpen} title="Toggle TODO panel">
+      TODOs
+      {#if panelTodoCount > 0}
+        <span class="toggle-count">{panelTodoCount}</span>
+      {/if}
+    </button>
+
+    {#if todoPanelOpen}
+      <div class="todo-panel-overlay" onclick={() => todoPanelOpen = false}></div>
+      <aside class="todo-panel">
+        <div class="todo-panel-header">
+          <span class="todo-panel-title">TODOs : {panelRepoName}</span>
+          <span class="todo-panel-spacer"></span>
+          <button class="todo-panel-rescan" onclick={() => focusedRepo && requestTodoScan(focusedRepo.root)}>Rescan</button>
+          <button class="todo-panel-close" onclick={() => todoPanelOpen = false}>✕</button>
+        </div>
+        <div class="todo-panel-body">
+          {#if focusedRepo}
+            <TodoRepoItems repo={focusedRepo} storagePrefix="panel" highlightFile={relativeFile} />
+          {:else}
+            <div class="todo-panel-empty">No repo focused</div>
+          {/if}
+        </div>
+      </aside>
+    {/if}
+  {/if}
 </div>
 
 <style>
@@ -684,11 +752,134 @@
     border-color:  var(--accent);
   }
 
+  /* ── TODO panel toggle button ────────────────────────────── */
+  .todo-panel-toggle {
+    position:      fixed;
+    right:         0;
+    top:           50%;
+    transform:     translateY(-50%);
+    writing-mode:  vertical-rl;
+    background:    var(--surface);
+    border:        1px solid var(--border);
+    border-right:  none;
+    border-radius: 6px 0 0 6px;
+    color:         var(--text-muted);
+    font-family:   var(--font-mono);
+    font-size:     11px;
+    font-weight:   500;
+    padding:       10px 5px;
+    cursor:        pointer;
+    display:       flex;
+    align-items:   center;
+    gap:           6px;
+    z-index:       100;
+    transition:    color 0.15s, border-color 0.15s, background 0.15s;
+  }
+  .todo-panel-toggle:hover {
+    color:      var(--accent);
+    border-color: var(--accent);
+  }
+  .todo-panel-toggle.has-items {
+    color: var(--accent);
+  }
+  .toggle-count {
+    writing-mode:  horizontal-tb;
+    background:    var(--accent);
+    color:         var(--bg);
+    font-size:     9px;
+    font-weight:   700;
+    border-radius: 8px;
+    padding:       0 5px;
+    min-width:     16px;
+    text-align:    center;
+    line-height:   15px;
+  }
+
+  /* ── TODO panel overlay ─────────────────────────────────── */
+  .todo-panel-overlay {
+    position:   fixed;
+    inset:      0;
+    background: rgba(0, 0, 0, 0.3);
+    z-index:    199;
+  }
+
+  /* ── TODO panel ─────────────────────────────────────────── */
+  .todo-panel {
+    position:      fixed;
+    right:         0;
+    top:           0;
+    bottom:        0;
+    width:         calc(100vw - 240px);
+    background:    var(--bg);
+    border-left:   1px solid var(--border);
+    z-index:       200;
+    display:       flex;
+    flex-direction: column;
+    box-shadow:    -4px 0 16px rgba(0, 0, 0, 0.15);
+  }
+  .todo-panel-header {
+    display:       flex;
+    align-items:   center;
+    justify-content: space-between;
+    padding:       10px 14px;
+    border-bottom: 1px solid var(--border);
+    background:    var(--surface);
+    flex-shrink:   0;
+  }
+  .todo-panel-title {
+    font-family:   var(--font-mono);
+    font-size:     13px;
+    font-weight:   600;
+    color:         var(--text);
+  }
+  .todo-panel-spacer { flex: 1; }
+  .todo-panel-rescan {
+    background:    none;
+    border:        1px solid var(--border);
+    border-radius: 4px;
+    color:         var(--text-muted);
+    font-family:   var(--font-mono);
+    font-size:     10px;
+    height:        20px;
+    padding:       0 8px;
+    cursor:        pointer;
+    transition:    color 0.15s, border-color 0.15s;
+  }
+  .todo-panel-rescan:hover {
+    color:        var(--accent);
+    border-color: var(--accent);
+  }
+  .todo-panel-close {
+    background:    none;
+    border:        none;
+    color:         var(--text-muted);
+    font-size:     14px;
+    cursor:        pointer;
+    padding:       2px 6px;
+    border-radius: 3px;
+    transition:    color 0.15s, background 0.15s;
+  }
+  .todo-panel-close:hover {
+    color:      var(--text);
+    background: var(--surface-2);
+  }
+  .todo-panel-body {
+    flex:     1;
+    overflow: auto;
+  }
+  .todo-panel-empty {
+    text-align:  center;
+    color:       var(--text-muted);
+    padding:     48px 16px;
+    font-size:   13px;
+  }
+
   /* ── Print layout ───────────────────────────────────────── */
   @media print {
     .statusbar { display: none; }
     .layout    { height: auto; overflow: visible; }
     .view      { overflow: visible; height: auto; flex: none; }
+    .todo-panel-toggle, .todo-panel-overlay, .todo-panel { display: none; }
   }
 
   /* ── Raw fallback ───────────────────────────────────────── */
